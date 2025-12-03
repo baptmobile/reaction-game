@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChronoReactor | 3D Reaction Timer</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;700;800&display=swap" rel="stylesheet">
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0F172A; /* Slate 900 */
+            color: #F1F5F9; /* Slate 100 */
+            overflow: hidden; /* Prevent scroll on mobile during play */
+            user-select: none; /* Prevent text selection during rapid clicking */
+            -webkit-user-select: none;
+        }
+
+        h1, h2, h3, .brand-font {
+            font-family: 'Outfit', sans-serif;
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+        }
+
+        /* Overlay UI sitting on top of 3D Canvas */
+        #ui-layer {
+            position: relative;
+            z-index: 10;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            pointer-events: none; /* Let clicks pass through to the click-catcher */
+        }
+
+        /* Interactive Zone */
+        #interaction-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 5;
+            cursor: pointer;
+            /* No background, invisible click catcher */
+        }
+
+        .hud-panel {
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(148, 163, 184, 0.1);
+            pointer-events: auto;
+        }
+        
+        /* Utility for glowing text */
+        .text-glow {
+            text-shadow: 0 0 20px rgba(255, 255, 255, 0.2);
+        }
+
+        /* Fade transitions */
+        .fade-enter {
+            opacity: 0;
+            transform: translateY(10px);
+            transition: opacity 0.3s ease, transform 0.3s ease;
+        }
+        .fade-enter-active {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D Scene Container -->
+    <div id="canvas-container"></div>
+
+    <!-- Invisible Click Capture Layer -->
+    <div id="interaction-layer"></div>
+
+    <!-- UI Overlay -->
+    <div id="ui-layer" class="p-6 md:p-12">
+        
+        <!-- Header -->
+        <header class="flex justify-between items-start pointer-events-auto">
+            <div>
+                <h1 class="text-2xl md:text-4xl font-bold tracking-tight text-slate-100 brand-font flex items-center gap-2">
+                    <svg class="w-8 h-8 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                    </svg>
+                    CHRONO<span class="text-blue-500">REACTOR</span>
+                </h1>
+                <p class="text-slate-400 text-sm md:text-base mt-1 max-w-md">
+                    Test your reflexes. Click anywhere or press Space when the core turns <span class="text-emerald-400 font-bold">GREEN</span>.
+                </p>
+            </div>
+            
+            <!-- Session Stats (Desktop) -->
+            <div class="hidden md:flex gap-6 text-right hud-panel rounded-xl p-4">
+                <div>
+                    <div class="text-xs text-slate-400 uppercase tracking-wider font-semibold">Average</div>
+                    <div class="text-xl font-bold font-mono text-blue-400" id="avg-time-desk">-- ms</div>
+                </div>
+                <div>
+                    <div class="text-xs text-slate-400 uppercase tracking-wider font-semibold">Best</div>
+                    <div class="text-xl font-bold font-mono text-emerald-400" id="best-time-desk">-- ms</div>
+                </div>
+                <div>
+                    <div class="text-xs text-slate-400 uppercase tracking-wider font-semibold">Attempts</div>
+                    <div class="text-xl font-bold font-mono text-slate-200" id="attempts-desk">0</div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Central Status Message (Dynamic) -->
+        <main class="flex-grow flex items-center justify-center pointer-events-none">
+            <div id="status-display" class="text-center transition-all duration-200">
+                <h2 id="main-status-text" class="text-4xl md:text-7xl font-bold brand-font text-white mb-2 text-glow tracking-wide">
+                    START
+                </h2>
+                <p id="sub-status-text" class="text-slate-300 text-lg md:text-xl font-light">
+                    Click to initialize reactor
+                </p>
+                <!-- Result Display (Hidden by default) -->
+                <div id="result-badge" class="hidden mt-6 inline-block px-6 py-2 rounded-full bg-slate-800 border border-slate-600">
+                    <span class="font-mono text-3xl font-bold text-white" id="result-ms">0</span>
+                    <span class="text-sm text-slate-400 ml-1">ms</span>
+                </div>
+            </div>
+        </main>
+
+        <!-- Footer / Mobile Stats -->
+        <footer class="pointer-events-auto w-full">
+            <!-- Mobile Stats Grid -->
+            <div class="md:hidden grid grid-cols-3 gap-2 mb-4">
+                <div class="hud-panel p-3 rounded-lg text-center">
+                    <div class="text-[10px] text-slate-400 uppercase">Avg</div>
+                    <div class="text-lg font-bold font-mono text-blue-400" id="avg-time-mob">--</div>
+                </div>
+                <div class="hud-panel p-3 rounded-lg text-center">
+                    <div class="text-[10px] text-slate-400 uppercase">Best</div>
+                    <div class="text-lg font-bold font-mono text-emerald-400" id="best-time-mob">--</div>
+                </div>
+                <div class="hud-panel p-3 rounded-lg text-center">
+                    <div class="text-[10px] text-slate-400 uppercase">Tries</div>
+                    <div class="text-lg font-bold font-mono text-white" id="attempts-mob">0</div>
+                </div>
+            </div>
+
+            <div class="flex justify-between items-end">
+                <div class="text-xs text-slate-500">
+                    System Status: <span id="system-status" class="text-blue-500 font-mono">ONLINE</span>
+                </div>
+                <button id="reset-btn" class="text-xs text-slate-500 hover:text-white transition-colors uppercase tracking-widest border-b border-transparent hover:border-slate-500 pb-1">
+                    Reset Statistics
+                </button>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+        /**
+         * CONFIGURATION & CONSTANTS
+         */
+        const COLORS = {
+            BACKGROUND: 0x0F172A,
+            IDLE: 0x3B82F6,      // Blue
+            WAITING: 0xF59E0B,   // Amber
+            READY: 0x10B981,     // Emerald
+            ERROR: 0xEF4444      // Red
+        };
+
+        const STATES = {
+            IDLE: 'IDLE',       // Game not running
+            WAITING: 'WAITING', // Timer started, waiting for change
+            READY: 'READY',     // Color changed, waiting for user input
+            RESULT: 'RESULT',   // Showing time
+            EARLY: 'EARLY'      // User clicked too soon
+        };
+
+        const MIN_DELAY = 1000; // ms
+        const MAX_DELAY = 5000; // ms
+
+        /**
+         * GAME STATE MANAGEMENT
+         */
+        let gameState = {
+            status: STATES.IDLE,
+            startTime: 0,
+            endTime: 0,
+            timeoutId: null,
+            stats: {
+                attempts: 0,
+                totalTime: 0,
+                bestTime: Infinity
+            }
+        };
+
+        /**
+         * THREE.JS SETUP
+         */
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(COLORS.BACKGROUND);
+        scene.fog = new THREE.Fog(COLORS.BACKGROUND, 10, 50);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 15;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Perf optimization
+        container.appendChild(renderer.domElement);
+
+        // -- LIGHTING --
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+        dirLight.position.set(5, 10, 7);
+        scene.add(dirLight);
+
+        const pointLight = new THREE.PointLight(COLORS.IDLE, 2, 50);
+        pointLight.position.set(0, 0, 0);
+        scene.add(pointLight);
+
+        // -- OBJECTS --
+        const reactorGroup = new THREE.Group();
+
+        // 1. Inner Core (Solid)
+        const coreGeo = new THREE.IcosahedronGeometry(2.5, 0);
+        const coreMat = new THREE.MeshStandardMaterial({ 
+            color: COLORS.IDLE, 
+            roughness: 0.2, 
+            metalness: 0.8,
+            emissive: COLORS.IDLE,
+            emissiveIntensity: 0.2
+        });
+        const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+        reactorGroup.add(coreMesh);
+
+        // 2. Outer Shell (Wireframe)
+        const shellGeo = new THREE.IcosahedronGeometry(4, 1);
+        const shellMat = new THREE.MeshBasicMaterial({ 
+            color: COLORS.IDLE, 
+            wireframe: true,
+            transparent: true,
+            opacity: 0.3
+        });
+        const shellMesh = new THREE.Mesh(shellGeo, shellMat);
+        reactorGroup.add(shellMesh);
+
+        // 3. Floating Particles
+        const particlesGeo = new THREE.BufferGeometry();
+        const particlesCount = 200;
+        const posArray = new Float32Array(particlesCount * 3);
+        
+        for(let i = 0; i < particlesCount * 3; i++) {
+            posArray[i] = (Math.random() - 0.5) * 40;
+        }
+        
+        particlesGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+        const particlesMat = new THREE.PointsMaterial({
+            size: 0.1,
+            color: 0x94A3B8,
+            transparent: true,
+            opacity: 0.5
+        });
+        const particlesMesh = new THREE.Points(particlesGeo, particlesMat);
+        scene.add(particlesMesh);
+
+        scene.add(reactorGroup);
+
+        /**
+         * ANIMATION LOOP
+         */
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = performance.now() * 0.001;
+
+            // Rotate Core
+            coreMesh.rotation.x += 0.005;
+            coreMesh.rotation.y += 0.01;
+
+            // Rotate Shell (Counter-rotate)
+            shellMesh.rotation.x -= 0.002;
+            shellMesh.rotation.y -= 0.005;
+
+            // State-based Animations
+            if (gameState.status === STATES.WAITING) {
+                // High alert rotation
+                coreMesh.rotation.x += 0.05;
+                coreMesh.rotation.y += 0.05;
+                // Pulsing effect
+                const scale = 1 + Math.sin(time * 10) * 0.05;
+                coreMesh.scale.set(scale, scale, scale);
+            } else if (gameState.status === STATES.IDLE || gameState.status === STATES.RESULT) {
+                // Gentle breathing
+                const scale = 1 + Math.sin(time * 2) * 0.02;
+                coreMesh.scale.set(scale, scale, scale);
+            }
+
+            // Floating particles drift
+            particlesMesh.rotation.y = time * 0.05;
+
+            renderer.render(scene, camera);
+        }
+
+        animate();
+
+        /**
+         * 3D VISUAL HELPERS
+         */
+        function updateReactorVisuals(colorHex, intensity = 0.2) {
+            const color = new THREE.Color(colorHex);
+            
+            // Update Core
+            coreMat.color.set(color);
+            coreMat.emissive.set(color);
+            coreMat.emissiveIntensity = intensity;
+
+            // Update Shell
+            shellMat.color.set(color);
+            
+            // Update Light
+            pointLight.color.set(color);
+        }
+
+        /**
+         * UI HELPERS
+         */
+        const dom = {
+            mainTitle: document.getElementById('main-status-text'),
+            subTitle: document.getElementById('sub-status-text'),
+            resultBadge: document.getElementById('result-badge'),
+            resultMs: document.getElementById('result-ms'),
+            stats: {
+                avgD: document.getElementById('avg-time-desk'),
+                bestD: document.getElementById('best-time-desk'),
+                cntD: document.getElementById('attempts-desk'),
+                avgM: document.getElementById('avg-time-mob'),
+                bestM: document.getElementById('best-time-mob'),
+                cntM: document.getElementById('attempts-mob'),
+            },
+            systemStatus: document.getElementById('system-status')
+        };
+
+        function updateUI(main, sub, subClass = "text-slate-300") {
+            dom.mainTitle.textContent = main;
+            dom.subTitle.textContent = sub;
+            dom.subTitle.className = `text-lg md:text-xl font-light ${subClass}`;
+        }
+
+        function updateStatsUI() {
+            const { attempts, totalTime, bestTime } = gameState.stats;
+            const avg = attempts > 0 ? Math.round(totalTime / attempts) : 0;
+            const best = bestTime === Infinity ? 0 : bestTime;
+
+            const avgStr = avg > 0 ? `${avg} ms` : '--';
+            const bestStr = best > 0 ? `${best} ms` : '--';
+
+            // Desktop
+            dom.stats.avgD.textContent = avgStr;
+            dom.stats.bestD.textContent = bestStr;
+            dom.stats.cntD.textContent = attempts;
+            
+            // Mobile
+            dom.stats.avgM.textContent = avgStr;
+            dom.stats.bestM.textContent = bestStr;
+            dom.stats.cntM.textContent = attempts;
+        }
+
+        /**
+         * GAME LOGIC
+         */
+
+        function startGame() {
+            if (gameState.timeoutId) clearTimeout(gameState.timeoutId);
+            
+            gameState.status = STATES.WAITING;
+            
+            // Visuals
+            updateReactorVisuals(COLORS.WAITING, 0.8);
+            updateUI("WAIT...", "Prepare for activation", "text-amber-400");
+            dom.resultBadge.classList.add('hidden');
+            dom.systemStatus.textContent = "CHARGING";
+            dom.systemStatus.className = "text-amber-500 font-mono";
+
+            // Random Timer
+            const delay = Math.floor(Math.random() * (MAX_DELAY - MIN_DELAY + 1) + MIN_DELAY);
+            
+            gameState.timeoutId = setTimeout(() => {
+                triggerStimulus();
+            }, delay);
+        }
+
+        function triggerStimulus() {
+            gameState.status = STATES.READY;
+            gameState.startTime = performance.now(); // High precision time
+
+            // Visuals
+            updateReactorVisuals(COLORS.READY, 1.5); // Bright emission
+            updateUI("CLICK!", "NOW!", "text-emerald-400 font-bold");
+            dom.systemStatus.textContent = "ACTIVE";
+            dom.systemStatus.className = "text-emerald-500 font-mono";
+        }
+
+        function handleSuccess() {
+            const reactionTime = performance.now() - gameState.startTime;
+            gameState.status = STATES.RESULT;
+
+            // Update Logic
+            gameState.stats.attempts++;
+            gameState.stats.totalTime += reactionTime;
+            if (reactionTime < gameState.stats.bestTime) gameState.stats.bestTime = reactionTime;
+
+            // Visuals
+            updateReactorVisuals(COLORS.IDLE, 0.2);
+            updateUI(reactionTime.toFixed(0) + " ms", "Click to try again");
+            
+            // Show result badge
+            dom.resultMs.textContent = reactionTime.toFixed(0);
+            dom.resultBadge.classList.remove('hidden');
+            
+            dom.systemStatus.textContent = "DATA LOGGED";
+            dom.systemStatus.className = "text-blue-500 font-mono";
+
+            updateStatsUI();
+        }
+
+        function handleFalseStart() {
+            gameState.status = STATES.EARLY;
+            if (gameState.timeoutId) clearTimeout(gameState.timeoutId);
+
+            // Visuals
+            updateReactorVisuals(COLORS.ERROR, 1.0);
+            updateUI("TOO SOON", "Wait for green", "text-red-400");
+            
+            dom.systemStatus.textContent = "ERROR";
+            dom.systemStatus.className = "text-red-500 font-mono";
+        }
+
+        function handleInteraction(e) {
+            // Prevent default behavior if needed, but allow UI clicks
+            // e.preventDefault(); 
+            
+            switch (gameState.status) {
+                case STATES.IDLE:
+                case STATES.RESULT:
+                case STATES.EARLY:
+                    startGame();
+                    break;
+                case STATES.WAITING:
+                    handleFalseStart();
+                    break;
+                case STATES.READY:
+                    handleSuccess();
+                    break;
+            }
+        }
+
+        /**
+         * EVENT LISTENERS
+         */
+        
+        // Use pointerdown for immediate reaction on both touch and mouse
+        const interactionLayer = document.getElementById('interaction-layer');
+        interactionLayer.addEventListener('pointerdown', handleInteraction);
+
+        // Keyboard Support (Spacebar)
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                handleInteraction();
+            }
+        });
+
+        // Resize Handler
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Reset Button
+        document.getElementById('reset-btn').addEventListener('click', (e) => {
+            e.stopPropagation(); // Don't trigger game click
+            gameState.stats = { attempts: 0, totalTime: 0, bestTime: Infinity };
+            updateStatsUI();
+            
+            gameState.status = STATES.IDLE;
+            updateReactorVisuals(COLORS.IDLE);
+            updateUI("START", "Click to initialize reactor");
+            dom.resultBadge.classList.add('hidden');
+        });
+
+        // Initial Stats Render
+        updateStatsUI();
+
+    </script>
+</body>
+</html>
